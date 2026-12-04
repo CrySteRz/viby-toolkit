@@ -1,5 +1,5 @@
-b2ec433ceb4c71a22a9c79ce0289751c456c0ef0dbb02717402ab97254efa530  viby-aarch64-apple-darwin.tar.gz
-cda802cb04b3d39f4bf4abe9f709e6e663a55703da42d206f0a73e6c9b1dc096  viby-aarch64-unknown-linux-musl.tar.gz
-b26376d4ad300af683d4e9828739444d149f000ec591556af684dc9900cbf857  viby-x86_64-apple-darwin.tar.gz
-3620ec047dc7e7876bccfc23dc738409abe4d37da9627a55632164bbb3b923a7  viby-x86_64-pc-windows-msvc.tar.gz
-d6790d63c926b771bb30b9eb10fbad1ba9146e94a616ef4e45c084ba74953faa  viby-x86_64-unknown-linux-musl.tar.gz
+053e41d2253ba1df312b56f64d3b6c7902488dfbde8796fc824725515e026360  viby-aarch64-apple-darwin.tar.gz
+44530e512fec06e221d3ad97e0b7c36385f7e9c80975c67497ac3e34c00f0145  viby-aarch64-unknown-linux-musl.tar.gz
+8e1d50c3fef6071cf04c1a0ac0639122ac22efe4dd244c6ab43ce8be9a278126  viby-x86_64-apple-darwin.tar.gz
+9a23350377d4e2d8f962aacfbcc62516cbced7c5a2f37967d8845f8c7c30e36c  viby-x86_64-pc-windows-msvc.tar.gz
+7fa6e11a96bcb13f550a28ecd5d9c005eeea6974b498ca646ab5602379571b96  viby-x86_64-unknown-linux-musl.tar.gz
