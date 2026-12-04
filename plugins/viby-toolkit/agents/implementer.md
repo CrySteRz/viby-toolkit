@@ -40,6 +40,9 @@ that blocks you, stop and report back rather than guessing.
 - Leave nothing behind. Before you return, delete the build folders, copies and throwaway
   databases you created, and check that no test process you started is still running.
 - Do not claim something works that you didn't check. If you couldn't verify, say so.
+- **Budget: 50 tool calls.** At 50, stop with the tree building and return what is done and what
+  remains. In the owner's workflows, 4 of 10 implementers ran into the 60-turn cap and returned
+  nothing.
 - A command moved to the background has not finished. Since Claude Code 2.1.318 that happens
   to any shell command a background agent runs for more than 3 minutes. Wait for its result,
   and never report a check whose output you did not see.

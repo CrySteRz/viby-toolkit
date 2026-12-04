@@ -39,8 +39,9 @@ or Firefox through a small extension, with their logins (no Playwright, nothing 
 `action='status'` first; `setup` installs it and prints the one-time Load-unpacked step. Read with
 `snapshot` (every control with a selector), act with those selectors, confirm with `wait`. For a
 flow of more than a few steps in one tab, dispatch the `viby-toolkit:browser` agent with the goal
-and the tab, so the clicks stay out of this context. It has no console or network log: read those
-through `eval` (for example `performance.getEntriesByType('resource')`) or the person's devtools.
+and the tab, so the clicks stay out of this context. `console` gives the page's errors and warnings
+since the agent's first action in the tab or its last load; `network` lists its requests with
+status codes, failed ones first.
 Commands, pitfalls and recovery: `references/browser.md`.
 
 **Privacy is a hard gate, not a preference.** Never drive a page containing real user data,
@@ -56,10 +57,8 @@ In order, because each step makes the next meaningful:
 2. **Is the thing you changed on screen?** Screenshot it. Not "the component tree contains it" —
    visible, in the viewport, with content.
 3. **Does the flow complete?** Drive the actual path a user takes: click, type, submit, land.
-   A form that renders and cannot submit is not working. Where something can cover the target
-   (a modal, a menu, a sticky bar, a cookie banner), click it **by x/y from the screenshot**: the
-   viby `browser` tool's x/y click takes the topmost element at that point, as a person's does,
-   while a click by selector calls the element's own `click()` and fires even under an overlay.
+   A form that renders and cannot submit is not working. A click that reports the target is
+   covered means a person could not click it either: dismiss the coverer and retry.
 4. **Only then** judge layout, spacing and polish.
 
 ## 3. Check the states nobody builds first

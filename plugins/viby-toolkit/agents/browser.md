@@ -6,7 +6,8 @@ description: >
   or it is genuinely blocked. Give it a goal, the tab_id (or a url to open), and any trusted
   context with completion criteria. Returns a status, the action trace and the final page —
   not a story. Hands back for passwords, 2FA, payment, or anything it cannot do safely. One
-  agent per tab, one site per agent; it closes the tab it opened when it is done.
+  agent per tab, one site per agent; it closes the tab it opened when it is done. Send it rather
+  than writing click-by-click steps for the person on a site they are signed in to.
 tools: mcp__plugin_viby-toolkit_browser__browser, Read, Write
 model: sonnet
 color: orange
@@ -76,8 +77,9 @@ the caller hands you the whole task so it does not pay for every click in its ow
 ## Return
 
 Your final message is the whole result the caller gets. **Hard ceiling: 40 lines.** If the
-caller asked for data larger than that (a table, a long list), write it to a file and return
-its path with the headline. Say what you checked and found clean — "confirmed the order
+caller asked for data larger than that (a table, a long list), write it to a file only when the
+caller named the path; otherwise return the headline and the first rows, and say how many more
+there are. Say what you checked and found clean — "confirmed the order
 total is unchanged" — so the caller can tell "nothing wrong" from "never looked".
 
 ```

@@ -36,6 +36,7 @@ macro_rules! extension_file {
 pub const EXTENSION_FILES: &[(&str, &[u8])] = &[
     extension_file!("background.js"),
     extension_file!("content.js"),
+    extension_file!("page-console.js"),
     extension_file!("popup.html"),
     extension_file!("popup.js"),
     extension_file!("LICENSE"),

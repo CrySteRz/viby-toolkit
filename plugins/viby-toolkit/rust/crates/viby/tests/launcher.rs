@@ -240,27 +240,68 @@ fn with_no_published_build_it_builds_with_cargo() {
     assert!(stderr(&out).contains("building viby 9.9.9"));
 }
 
-#[test]
-fn an_update_fetches_the_new_version_and_keeps_only_the_previous_one() {
-    let f = fixture("9.9.9");
-    for old in ["1.0.0", "2.0.0"] {
-        write_exe(
-            &f.data.join(format!("bin/{old}/viby")),
-            "#!/bin/sh\necho old\n",
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1100)); // distinct mtimes for `ls -t`
+/// Installs fake old versions into the fixture's cache; `Some(stamp)` backdates the folder with
+/// `touch -t` (CCYYMMDDhhmm), `None` leaves it installed just now.
+fn install_old(f: &Fixture, versions: &[(&str, Option<&str>)]) {
+    for (old, stamp) in versions {
+        let dir = f.data.join(format!("bin/{old}"));
+        write_exe(&dir.join("viby"), "#!/bin/sh\necho old\n");
+        if let Some(stamp) = stamp {
+            let ok = Command::new("touch")
+                .arg("-t")
+                .arg(stamp)
+                .arg(&dir)
+                .status()
+                .unwrap();
+            assert!(ok.success(), "touch -t {stamp}");
+        }
     }
-    assert_eq!(stdout(&f.run(&["x"])), "downloaded x\n");
+}
+
+fn versions_left(f: &Fixture) -> Vec<String> {
     let mut left: Vec<String> = fs::read_dir(f.data.join("bin"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|n| !n.starts_with('.'))
         .collect();
     left.sort();
+    left
+}
+
+#[test]
+fn an_update_keeps_the_newest_older_version_even_when_it_is_old() {
+    let f = fixture("9.9.9");
+    install_old(
+        &f,
+        &[
+            ("1.0.0", Some("202001010000")),
+            ("2.0.0", Some("202002010000")),
+        ],
+    );
+    assert_eq!(stdout(&f.run(&["x"])), "downloaded x\n");
     assert_eq!(
-        left,
+        versions_left(&f),
         ["2.0.0", "9.9.9"],
-        "the newest older version stays for sessions still running it"
+        "the newest older version stays for sessions still running it; the older one goes"
+    );
+}
+
+#[test]
+fn an_update_keeps_every_version_installed_this_week() {
+    let f = fixture("9.9.9");
+    install_old(
+        &f,
+        &[
+            ("1.0.0", Some("202001010000")),
+            ("3.0.0", None),
+            ("4.0.0", None),
+        ],
+    );
+    assert_eq!(stdout(&f.run(&["x"])), "downloaded x\n");
+    assert_eq!(
+        versions_left(&f),
+        ["3.0.0", "4.0.0", "9.9.9"],
+        "two sessions on two recent versions both keep their binary; only the old one goes"
     );
 }
 

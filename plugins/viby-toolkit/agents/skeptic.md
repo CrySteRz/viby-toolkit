@@ -26,9 +26,9 @@ so you can't be anchored by it. Judge the code as written.
 
 1. **Real?** — Is the defect actually present in the code as written? Read the function,
    its callers, the types, the guards. Reviewers misread code; if the claim misdescribes
-   what the code does, it's not real. A change the diff makes on purpose (its commit message
-   or description says so) is not a defect by itself: it is real only if something the diff
-   did not update still depends on the old behaviour.
+   what the code does, it's not real. A behaviour change is not a defect for being a change:
+   it is real only if something the diff did not update still depends on the old behaviour,
+   or it breaks a documented requirement.
 2. **Introduced by this diff?** — Or was it already there before? A pre-existing issue is
    reported separately, not as a blocker on this change.
 3. **Not already handled?** — Is there a guard, validation, type constraint, middleware,
@@ -76,16 +76,18 @@ repo. Assume your caller has uncommitted work you can destroy, because they usua
    - Shell variables do not survive between commands, so write the path out each time; it is shown
      as `<dir>` below.
    - Sibling agents run in parallel and share `/tmp`. A fixed name such as `/tmp/f.bak` gets
-     overwritten by a sibling, and then the restore puts back the wrong file.
+     overwritten by a sibling, and then the restore puts back the wrong file. Inside `<dir>`, name
+     each backup after the file's full path (`src_db_pool.rs.bak`, not `pool.rs.bak`): two files
+     with the same name in different folders otherwise overwrite each other's backup.
    - Delete only `<dir>`, by its full path. Never delete a parent of it.
 3. **If you genuinely must mutate to prove it** — mutation testing is the strongest evidence there
    is, so this is allowed, not forbidden — make the restore inseparable from the mutation in ONE
    command, so no failure, timeout or turn limit can strand it:
 
    ```bash
-   cp path/to/file <dir>/f.bak \
+   cp path/to/file <dir>/path_to_file.bak \
      && <mutate> && sed -n '<N>p' path/to/file \
-     && timeout 300 <run the check> ; cp <dir>/f.bak path/to/file
+     && timeout 300 <run the check> ; cp <dir>/path_to_file.bak path/to/file
    ```
 
    Note the `;` before the restore, not `&&`: the restore must run even when the check fails.

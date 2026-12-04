@@ -73,7 +73,10 @@ behavior, drive the real path and observe real output:
 - Library function → call it in a throwaway script with a realistic input.
 
 **Wait on observable conditions, never on `sleep`.** Poll for the state or await the
-event. An arbitrary timeout is how flaky verification is born.
+event. An arbitrary timeout is how flaky verification is born. Let the probe print its errors
+(no `2>/dev/null`): an empty result then means no data, not "it never ran". Find a run's
+process by exact name (`pgrep -x`), never by the `-f` pattern the run uses, which also matches
+your own shell.
 
 ## 4. Read the output — a zero exit code is not automatically a pass
 

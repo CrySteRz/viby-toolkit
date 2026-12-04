@@ -20,7 +20,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use viby::browser::actions::{bridge_request, explain_error, failed_result, format_result};
+use viby::browser::actions::{
+    bridge_request, explain_error, failed_result, format_result, input_schema, TOOL_DESCRIPTION,
+};
 use viby::browser::install::{
     browser_for_handler, build_extension, chromium_extension_state, chromium_manifest,
     detect_browsers, extension_version, host_binary, host_launcher, install, installed_app_here,
@@ -509,7 +511,7 @@ fn host_batch_fork_and_parallel_may_only_nest_in_tab_commands() {
         0,
         "nothing reached the extension"
     );
-    ready.client.send(&json!({ "id": "ok", "action": "batch", "params": { "commands": [{ "action": "click", "params": { "tabId": 1 } }, { "action": "getContent", "params": { "tabId": 1 } }] } }));
+    ready.client.send(&json!({ "id": "ok", "action": "batch", "params": { "commands": [{ "action": "click", "params": { "tabId": 1 } }, { "action": "getContent", "params": { "tabId": 1 } }, { "action": "getConsole", "params": { "tabId": 1 } }, { "action": "getNetwork", "params": { "tabId": 1 } }] } }));
     assert_eq!(ready.host.next()["action"], "batch");
     ready.stop();
 }
@@ -786,6 +788,75 @@ fn actions_batch_steps_map_like_top_level_calls_in_the_sessions_tab() {
         )
         .contains("click requires"),
         "each step is checked like a call"
+    );
+}
+
+#[test]
+fn actions_console_and_network_are_tab_reads_listed_everywhere_an_action_is() {
+    let schema = input_schema();
+    for action in ["console", "network"] {
+        assert!(
+            schema["properties"]["action"]["enum"]
+                .as_array()
+                .expect("enum")
+                .contains(&json!(action)),
+            "{action}"
+        );
+        assert!(
+            schema["properties"]["steps"]["items"]["properties"]["action"]["enum"]
+                .as_array()
+                .expect("step enum")
+                .contains(&json!(action)),
+            "{action} runs in a batch step, like get_content and eval"
+        );
+        assert!(TOOL_DESCRIPTION.contains(&format!("action='{action}'")));
+    }
+    assert_eq!(
+        bridge(
+            "console",
+            json!({ "clear": true, "selector": "#x" }),
+            Some(3)
+        ),
+        ("getConsole".into(), json!({ "tabId": 3, "clear": true }))
+    );
+    assert_eq!(
+        bridge("console", json!({ "frame_id": 2 }), Some(3)),
+        ("getConsole".into(), json!({ "tabId": 3, "frameId": 2 }))
+    );
+    assert_eq!(
+        bridge("network", json!({ "clear": true }), Some(3)),
+        ("getNetwork".into(), json!({ "tabId": 3 })),
+        "clear means nothing to network"
+    );
+    let (_, batch) = bridge(
+        "batch",
+        json!({ "steps": [{ "action": "console" }, { "action": "network" }] }),
+        Some(3),
+    );
+    assert_eq!(
+        batch["commands"],
+        json!([
+            { "action": "getConsole", "params": { "tabId": 3 } },
+            { "action": "getNetwork", "params": { "tabId": 3 } },
+        ])
+    );
+    let text = |action: &str, result: Value| {
+        format_result(action, &result, &json!({}))[0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(
+        text("console", json!({ "text": "[error] boom" })),
+        "[error] boom",
+        "plain lines, not JSON"
+    );
+    assert_eq!(
+        text(
+            "network",
+            json!({ "text": "fetch https://a.test/x 404 3 ms" })
+        ),
+        "fetch https://a.test/x 404 3 ms"
     );
 }
 
@@ -1747,6 +1818,18 @@ fn install_builds_an_mv3_chromium_and_an_mv2_firefox_extension_without_debugger_
         chromium_manifest(&firefox)["action"],
         firefox["browser_action"]
     );
+    // The console recorder ships with the extension but is declared nowhere: background.js injects
+    // it only into tabs the agent drives, so the person's other tabs keep their native console.
+    for m in [&chromium, &firefox] {
+        for script in m["content_scripts"].as_array().expect("content_scripts") {
+            assert_eq!(script["js"], json!(["content.js"]), "{script}");
+            assert!(script.get("world").is_none());
+        }
+        assert!(m.get("web_accessible_resources").is_none());
+    }
+    for dir in [&out.chromium, &out.firefox] {
+        assert!(dir.join("page-console.js").exists());
+    }
 }
 
 #[test]
@@ -2088,7 +2171,7 @@ fn extension_press_dispatches_keys_natively_and_refuses_a_missing_target() {
 /// The extension's code as of its manifest version. Browsers load the new code only when the
 /// version moves (the server reloads an extension whose version differs from this build's), so a
 /// code change without a version bump never reaches the person's browser.
-const EXTENSION_CODE: (&str, u64) = ("0.10.3", 13489641374786855090);
+const EXTENSION_CODE: (&str, u64) = ("0.11.1", 16271936411310237843);
 
 #[test]
 fn extension_code_changes_come_with_a_new_version() {
@@ -2106,7 +2189,13 @@ fn extension_code_changes_come_with_a_new_version() {
             hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
         }
     };
-    for file in ["background.js", "content.js", "popup.js", "popup.html"] {
+    for file in [
+        "background.js",
+        "content.js",
+        "page-console.js",
+        "popup.js",
+        "popup.html",
+    ] {
         feed(&std::fs::read(dir.join(file)).expect(file));
     }
     feed(without_version.to_string().as_bytes());
@@ -2152,6 +2241,547 @@ fn extension_a_page_that_never_finishes_loading_is_a_warning_not_a_failure() {
         assert!(body.contains("waitForLoadOrWarn("), "{f}");
         assert!(!body.contains("await waitForTabComplete("), "{f}");
     }
+}
+
+fn content_fn(content: &str, name: &str) -> String {
+    re(&format!(
+        r"(?:async )?function {name}\([^)]*\) \{{[\s\S]*?\n\}}"
+    ))
+    .find(content)
+    .unwrap_or_else(|| panic!("{name}"))
+    .as_str()
+    .to_string()
+}
+
+/// Fake elements for the click hit test: parent links, a bounding box, and a shadow root.
+const FAKE_DOM: &str = r##"
+globalThis.window = globalThis;
+globalThis.MouseEvent = class { constructor(type) { this.type = type; } };
+let hit = null;
+globalThis.document = { elementFromPoint: (x, y) => { globalThis.lastPoint = [x, y]; return hit; } };
+globalThis.getComputedStyle = (e) => ({ pointerEvents: e.pointerEvents || "auto" });
+function el(tag, props = {}) {
+  const e = {
+    tagName: tag.toUpperCase(), id: "", className: "", innerText: "", parent: null, root: null, clicks: 0,
+    getBoundingClientRect() { return { left: 10, top: 20, width: 100, height: 40 }; },
+    contains(o) { for (let n = o; n; n = n.parent) if (n === this) return true; return false; },
+    closest(sel) { for (let n = this; n; n = n.parent) if (n.tagName === sel.toUpperCase()) return n; return null; },
+    getRootNode() { let n = this; while (n.parent) n = n.parent; return n.root || {}; },
+    click() { this.clicks++; }, dispatchEvent() {}, focus() {}, scrollIntoView() {},
+  };
+  return Object.assign(e, props);
+}
+"##;
+
+#[test]
+fn extension_a_click_by_selector_or_text_refuses_when_something_covers_the_target() {
+    let content = content();
+    let functions = ["describeElement", "clickCoverer", "handleClick"]
+        .map(|f| content_fn(&content, f))
+        .join("\n");
+    let script = format!(
+        r##"{FAKE_DOM}
+function elementSummary(e) {{ return e.id; }}
+let resolved = null;
+function resolveElementDetailed() {{ return resolved; }}
+{functions}
+const cases = [];
+async function run(name, target, hitEl, params, matchType = "selector") {{
+  hit = hitEl; resolved = {{ element: target, matchType }};
+  try {{ const r = await handleClick(params); cases.push([name, "clicked", target.clicks]); }}
+  catch (e) {{ cases.push([name, e.message, target.clicks]); }}
+}}
+(async () => {{
+  const save = () => el("button", {{ id: "save" }});
+  const modal = el("div", {{ id: "modal", innerText: "  Accept   cookies to continue, or read our very long policy first " }});
+  await run("modal", save(), modal, {{ selector: "#save" }});
+  await run("modal by text", save(), el("header", {{ className: "sticky top" }}), {{ text: "Save" }}, "text");
+  await run("x/y click is unchanged", save(), modal, {{ x: 5, y: 5 }}, "coordinates");
+  await run("self", (() => {{ const t = save(); hit = t; return t; }})(), null, {{ selector: "#save" }});
+  const inner = save(); const icon = el("span", {{ parent: inner }});
+  await run("descendant", inner, icon, {{ selector: "#save" }});
+  await run("sibling", save(), el("span", {{ parent: el("div") }}), {{ selector: "#save" }});
+  const box = el("input", {{ id: "agree" }});
+  await run("own label", box, el("label", {{ control: box }}), {{ selector: "#agree" }});
+  const wrapped = el("input"); const label = el("label"); wrapped.parent = label;
+  await run("styled box inside the wrapping label", wrapped, el("span", {{ parent: label }}), {{ selector: "input" }});
+  await run("another input's label", el("input", {{ id: "a" }}), el("label", {{ control: el("input"), innerText: "B" }}), {{ selector: "#a" }});
+  const outerHost = el("app-shell"); const host = el("x-button", {{ root: {{ host: outerHost }} }});
+  const deep = () => el("button", {{ root: {{ host }} }});
+  await run("own shadow host", deep(), host, {{ selector: "x-button >>> button" }});
+  await run("outer shadow host", deep(), outerHost, {{ selector: "x-button >>> button" }});
+  await run("another shadow host", deep(), el("x-dialog"), {{ selector: "x-button >>> button" }});
+  await run("centre off screen", save(), null, {{ selector: "#save" }});
+  const go = el("button", {{ id: "go" }});
+  await run("parent, target ignores the pointer", el("span", {{ parent: go, pointerEvents: "none" }}), go, {{ selector: "#go span" }});
+  const go2 = el("button", {{ id: "go" }});
+  await run("parent, target takes the pointer", el("span", {{ parent: go2 }}), go2, {{ selector: "#go span" }});
+  console.log(JSON.stringify({{ cases, lastPoint }}));
+}})();
+"##
+    );
+    let Some(out) = node(&script) else {
+        return; // Node is not installed: the extension's JavaScript cannot run here.
+    };
+    let out: Value = serde_json::from_str(&out).expect("json");
+    let advice = "at its click point; dismiss or act on the covering element first (it is often a dialog, banner or sticky header).";
+    assert_eq!(
+        out["cases"],
+        json!([
+            ["modal", format!("#save is covered by div#modal \"Accept cookies to continue, or read our…\" {advice}"), 0],
+            ["modal by text", format!("text \"Save\" is covered by header.sticky {advice}"), 0],
+            ["x/y click is unchanged", "clicked", 1],
+            ["self", "clicked", 1],
+            ["descendant", "clicked", 1],
+            ["sibling", format!("#save is covered by span {advice}"), 0],
+            ["own label", "clicked", 1],
+            ["styled box inside the wrapping label", "clicked", 1],
+            ["another input's label", format!("#a is covered by label \"B\" {advice}"), 0],
+            ["own shadow host", "clicked", 1],
+            ["outer shadow host", "clicked", 1],
+            ["another shadow host", format!("x-button >>> button is covered by x-dialog {advice}"), 0],
+            ["centre off screen", "clicked", 1],
+            ["parent, target ignores the pointer", "clicked", 1],
+            ["parent, target takes the pointer", format!("#go span is covered by button#go {advice}"), 0],
+        ])
+    );
+    assert_eq!(out["lastPoint"], json!([60, 40]), "the target's centre");
+}
+
+/// A Node stand-in for a page: window and document are event targets, with a console.
+const FAKE_PAGE: &str = r##"
+const logged = [];
+globalThis.window = new EventTarget();
+window.console = { error: (...a) => logged.push(["error", a.length]), warn: (...a) => logged.push(["warn", a.length]) };
+globalThis.document = new EventTarget();
+"##;
+
+#[test]
+fn extension_console_reads_what_the_page_logged_since_it_loaded() {
+    let dir = extension_dir();
+    let recorder =
+        json!(std::fs::read_to_string(dir.join("page-console.js")).expect("page-console.js"));
+    let content = content();
+    let reader =
+        re(r"const CONSOLE_REQUEST[\s\S]*?function handleConsole\(params\) \{[\s\S]*?\n\}")
+            .find(&content)
+            .expect("handleConsole")
+            .as_str();
+    let script = format!(
+        r##"{FAKE_PAGE}
+{reader}
+const out = {{ before: handleConsole({{}}).text }};
+new Function({recorder})();
+new Function({recorder})();
+out.empty = handleConsole({{}}).text;
+window.console.error("%s failed: %d%%", "load", 50, {{ a: 1 }});
+window.console.warn("careful", new TypeError("bad"));
+window.console.error("x".repeat(3000));
+window.dispatchEvent(Object.assign(new Event("error"), {{ message: "Uncaught ReferenceError: x is not defined", filename: "https://a.test/app.js", lineno: 3, colno: 7 }}));
+window.dispatchEvent(new Event("error"));
+window.dispatchEvent(Object.assign(new Event("unhandledrejection"), {{ reason: new Error("nope") }}));
+out.logged = logged.slice();
+out.read = handleConsole({{ clear: true }}).text;
+out.afterClear = handleConsole({{}}).text;
+for (let i = 0; i < 205; i++) window.console.warn("w" + i);
+out.capped = handleConsole({{}}).text.split("\n");
+console.log(JSON.stringify(out));
+"##
+    );
+    let Some(out) = node(&script) else {
+        return;
+    };
+    let out: Value = serde_json::from_str(&out).expect("json");
+    assert!(
+        out["before"].as_str().unwrap_or_default().starts_with(
+            "No console capture in this page: capture starts when the agent first drives this tab."
+        ),
+        "no recorder in the page: say to reload, {}",
+        out["before"]
+    );
+    assert!(out["before"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("reload"));
+    assert_eq!(
+        out["empty"],
+        "no console errors or warnings since capture started (loads the tool started are covered from their first script; others may miss the earliest messages)"
+    );
+    assert_eq!(
+        out["logged"],
+        json!([["error", 4], ["warn", 2], ["error", 1]]),
+        "the page's own console still gets every call, once"
+    );
+    let read = out["read"].as_str().unwrap_or_default();
+    let lines: Vec<&str> = read.lines().collect();
+    assert_eq!(lines.len(), 5, "{read}");
+    assert_eq!(lines[0], "[error] load failed: 50% {\"a\":1}");
+    assert_eq!(lines[1], "[warn] careful TypeError: bad");
+    assert_eq!(
+        lines[2],
+        format!("[error] {}…", "x".repeat(2000)),
+        "cut to 2,000 characters"
+    );
+    assert_eq!(
+        lines[3],
+        "[uncaught] Uncaught ReferenceError: x is not defined (https://a.test/app.js:3:7)"
+    );
+    assert_eq!(lines[4], "[rejection] Error: nope");
+    assert_eq!(
+        out["afterClear"],
+        "no console errors or warnings since capture started (loads the tool started are covered from their first script; others may miss the earliest messages)"
+    );
+    let capped = out["capped"].as_array().expect("lines");
+    assert_eq!(capped.len(), 201);
+    assert_eq!(
+        capped[0],
+        "… 5 earlier entries dropped (the last 200 are kept)"
+    );
+    assert_eq!(capped[1], "[warn] w5");
+}
+
+#[test]
+fn extension_only_tabs_the_agent_drives_get_the_console_recorder() {
+    let background = background();
+    let block =
+        re(r"const DRIVEN_KEY[\s\S]*?async function onDrivenCommit\(details\) \{[\s\S]*?\n\}")
+            .find(&background)
+            .expect("driven-tab block")
+            .as_str();
+    let script = format!(
+        r##"const calls = [];
+let refuse = false;
+const store = {{ data: {{}}, async get(k) {{ return {{ [k]: this.data[k] }}; }}, async set(o) {{ Object.assign(this.data, o); }} }};
+function fakeBrowser(gecko, session) {{
+  const record = async (call) => {{ calls.push(call); if (refuse) {{ refuse = false; throw new Error("Cannot access a chrome:// URL"); }} }};
+  return {{
+    storage: {{ session }},
+    scripting: gecko ? undefined : {{ executeScript: (d) => record(d) }},
+    tabs: {{ executeScript: (tabId, d) => record([tabId, d]) }},
+  }};
+}}
+const load = (gecko, session) => new Function("browser", {block} + "; return {{ markDriven, forgetDriven, onDrivenCommit }};")(fakeBrowser(gecko, session));
+const take = () => calls.splice(0);
+(async () => {{
+  const out = {{}};
+  let bg = load(false, store);
+  await bg.onDrivenCommit({{ tabId: 4, frameId: 0 }});
+  out.undriven = take();
+  await bg.markDriven(5);
+  out.firstDriven = take();
+  await bg.markDriven(5);
+  out.again = take();
+  await bg.onDrivenCommit({{ tabId: 5, frameId: 3 }});
+  out.commit = take();
+  await bg.onDrivenCommit({{ tabId: 4, frameId: 0 }});
+  out.otherTab = take();
+  refuse = true;
+  await bg.onDrivenCommit({{ tabId: 5, frameId: 0 }});
+  out.refusedIsSilent = take().length;
+  await bg.forgetDriven(5);
+  await bg.onDrivenCommit({{ tabId: 5, frameId: 0 }});
+  out.closed = take();
+  await bg.markDriven(7);
+  take();
+  bg = load(false, store);
+  await bg.onDrivenCommit({{ tabId: 7, frameId: 0 }});
+  out.afterRestart = take().length;
+  bg = load(true, undefined);
+  await bg.markDriven(8);
+  await bg.onDrivenCommit({{ tabId: 8, frameId: 2 }});
+  await bg.onDrivenCommit({{ tabId: 9, frameId: 0 }});
+  out.firefox = take();
+  console.log(JSON.stringify(out));
+}})();
+"##,
+        block = json!(block)
+    );
+    let Some(out) = node(&script) else {
+        return; // Node is not installed: the extension's JavaScript cannot run here.
+    };
+    let out: Value = serde_json::from_str(&out).expect("json");
+    let chromium = |target: Value| json!({ "target": target, "files": ["page-console.js"], "world": "MAIN", "injectImmediately": true });
+    assert_eq!(
+        out["undriven"],
+        json!([]),
+        "a tab the agent never drove is left alone"
+    );
+    assert_eq!(
+        out["firstDriven"],
+        json!([chromium(json!({ "tabId": 5, "allFrames": true }))]),
+        "injected at once, so console works without a reload"
+    );
+    assert_eq!(out["again"], json!([]));
+    assert_eq!(
+        out["commit"],
+        json!([chromium(json!({ "tabId": 5, "frameIds": [3] }))]),
+        "each committed navigation of a driven tab's frame"
+    );
+    assert_eq!(out["otherTab"], json!([]));
+    assert_eq!(
+        out["refusedIsSilent"], 1,
+        "a restricted page's refusal never surfaces"
+    );
+    assert_eq!(out["closed"], json!([]), "a closed tab is forgotten");
+    assert_eq!(
+        out["afterRestart"], 1,
+        "the set survives a service-worker restart through storage.session"
+    );
+    assert_eq!(
+        out["firefox"],
+        json!([
+            [8, { "file": "/page-console.js", "runAt": "document_start", "allFrames": true }],
+            [8, { "file": "/page-console.js", "runAt": "document_start", "frameId": 2 }],
+        ]),
+        "Firefox MV2: tabs.executeScript, in memory without storage.session"
+    );
+    // Every way a tab becomes the agent's marks it; closing forgets it; commits are watched.
+    let body = |pattern: &str| -> String {
+        re(pattern)
+            .find(&background)
+            .unwrap_or_else(|| panic!("{pattern}"))
+            .as_str()
+            .to_string()
+    };
+    assert!(body(r"async function dispatchAction\([^)]*\) \{[\s\S]*?switch \(action\)")
+        .contains(r#"if (action !== "closeTab" && params && Number.isInteger(params.tabId)) await markDriven(params.tabId);"#));
+    for f in [
+        "openSessionTarget",
+        "navigateTo",
+        "executeFork",
+        "executeParallel",
+    ] {
+        assert!(
+            body(&format!(r"async function {f}\([^)]*\) \{{[\s\S]*?\n\}}"))
+                .contains("await markDriven("),
+            "{f}"
+        );
+    }
+    assert!(background.contains(
+        "browser.webNavigation.onCommitted.addListener((details) => { onLoadCommit(details); onDrivenCommit(details); });"
+    ));
+    assert!(
+        body(r"browser\.tabs\.onRemoved\.addListener\(\(tabId\) => \{[\s\S]*?\n\}\);")
+            .contains("forgetDriven(tabId);")
+    );
+}
+
+#[test]
+fn extension_a_load_the_tool_starts_is_captured_from_its_first_script() {
+    let background = background();
+    let block =
+        re(r"const CAPTURE_PREFIX[\s\S]*?async function withLoadCapture\([^)]*\) \{[\s\S]*?\n\}")
+            .find(&background)
+            .expect("load-capture block")
+            .as_str();
+    let script = format!(
+        r##"const log = [];
+let refuse = false;
+const chromium = () => ({{ scripting: {{
+  async getRegisteredContentScripts() {{ log.push("list"); return [{{ id: "viby-console-old-1" }}, {{ id: "someone-else" }}]; }},
+  async registerContentScripts(s) {{ if (refuse) throw new Error("Duplicate script ID"); const c = s[0]; log.push(["register", c.matches, c.js, c.runAt, c.world, c.allFrames, c.persistAcrossSessions]); }},
+  async unregisterContentScripts(f) {{ log.push(["unregister", f.ids.map((id) => (id === "viby-console-old-1" ? "leftover" : id.startsWith("viby-console-") ? "mine" : id))]); }},
+}} }});
+const firefox = () => ({{ contentScripts: {{
+  async register(o) {{ log.push(["register", o.matches, o.js, o.runAt, o.allFrames]); return {{ unregister() {{ log.push("unregister"); }} }}; }},
+}} }});
+const timers = [];
+const load = (b) => new Function("browser", "setTimeout", "clearTimeout", {block} + "; return {{ withLoadCapture, onLoadCommit, leftoverCapturesCleared }};")(
+  b, (f) => timers.push(f), (t) => {{ if (t) timers[t - 1] = null; }});
+const settle = () => new Promise((r) => setImmediate(r));
+const take = () => log.splice(0);
+(async () => {{
+  const out = {{}};
+  let bg = load(chromium());
+  await bg.leftoverCapturesCleared;
+  out.startup = take();
+  await bg.withLoadCapture("https://shop.test:8443/a?b=1", 5, async () => {{ log.push("navigate"); }});
+  out.open = take();
+  bg.onLoadCommit({{ tabId: 5, frameId: 3, url: "https://shop.test/frame" }});
+  bg.onLoadCommit({{ tabId: 6, frameId: 0, url: "https://shop.test/" }});
+  bg.onLoadCommit({{ tabId: 5, frameId: 0, url: "about:blank" }});
+  await settle();
+  out.notYet = take();
+  bg.onLoadCommit({{ tabId: 5, frameId: 0, url: "https://shop.test/a?b=1" }});
+  await settle();
+  out.commit = take();
+  const tab = await bg.withLoadCapture("http://b.test/", null, async () => {{ log.push("create"); return {{ id: 9 }}; }});
+  out.newTab = [tab.id, take().map((e) => (Array.isArray(e) ? e[0] : e))];
+  timers.filter(Boolean).forEach((f) => f());
+  await settle();
+  out.afterTenSeconds = take();
+  await bg.withLoadCapture("file:///tmp/x.html", 5, async () => {{ log.push("navigate"); }});
+  await bg.withLoadCapture("about:blank", null, async () => {{ log.push("create"); return {{ id: 3 }}; }});
+  out.notHttp = take();
+  refuse = true;
+  await bg.withLoadCapture("https://c.test/", 5, async () => {{ log.push("navigate"); }});
+  refuse = false;
+  out.refused = take();
+  try {{ await bg.withLoadCapture("https://d.test/", 5, async () => {{ throw new Error("No tab with id: 5"); }}); }} catch (e) {{ out.thrown = e.message; }}
+  await settle();
+  out.failedNavigation = take().map((e) => e[0]);
+  bg = load(firefox());
+  await bg.withLoadCapture("https://e.test/x", 7, async () => {{ log.push("navigate"); }});
+  bg.onLoadCommit({{ tabId: 7, frameId: 0, url: "https://e.test/x" }});
+  await settle();
+  out.firefox = take();
+  console.log(JSON.stringify(out));
+}})();
+"##,
+        block = json!(block)
+    );
+    let Some(out) = node(&script) else {
+        return; // Node is not installed: the extension's JavaScript cannot run here.
+    };
+    let out: Value = serde_json::from_str(&out).expect("json");
+    assert_eq!(
+        out["startup"],
+        json!(["list", ["unregister", ["leftover"]]]),
+        "a restarted worker clears only its own leftover registrations"
+    );
+    assert_eq!(
+        out["open"],
+        json!([
+            [
+                "register",
+                ["https://shop.test/*"],
+                ["page-console.js"],
+                "document_start",
+                "MAIN",
+                true,
+                false
+            ],
+            "navigate"
+        ]),
+        "registered for the host (no port) before navigating"
+    );
+    assert_eq!(
+        out["notYet"],
+        json!([]),
+        "a subframe, another tab or the blank start keep it"
+    );
+    assert_eq!(
+        out["commit"],
+        json!([["unregister", ["mine"]]]),
+        "gone once the tab commits"
+    );
+    assert_eq!(out["newTab"], json!([9, ["register", "create"]]));
+    assert_eq!(
+        out["afterTenSeconds"],
+        json!([["unregister", ["mine"]]]),
+        "a commit never seen still ends it"
+    );
+    assert_eq!(
+        out["notHttp"],
+        json!(["navigate", "create"]),
+        "file: and about: URLs register nothing"
+    );
+    assert_eq!(
+        out["refused"],
+        json!(["navigate"]),
+        "a refused registration falls back silently"
+    );
+    assert_eq!(out["thrown"], "No tab with id: 5");
+    assert_eq!(out["failedNavigation"], json!(["register", "unregister"]));
+    assert_eq!(
+        out["firefox"],
+        json!([
+            ["register", ["https://e.test/*"], [{ "file": "/page-console.js" }], "document_start", true],
+            "navigate",
+            "unregister"
+        ]),
+        "Firefox MV2: contentScripts.register, then the handle's unregister"
+    );
+    // Every navigation the tool starts goes through it; commits, errors and closing end it.
+    let body = |f: &str| -> String {
+        re(&format!(r"async function {f}\([^)]*\) \{{[\s\S]*?\n\}}"))
+            .find(&background)
+            .unwrap_or_else(|| panic!("{f}"))
+            .as_str()
+            .to_string()
+    };
+    for (f, call) in [
+        (
+            "navigateTo",
+            "withLoadCapture(params.url, null, () => browser.tabs.create(",
+        ),
+        (
+            "navigateTo",
+            "withLoadCapture(params.url, tabId, () => browser.tabs.update(",
+        ),
+        (
+            "reloadTab",
+            "withLoadCapture(url, tabId, () => browser.tabs.reload(",
+        ),
+        (
+            "openSessionTarget",
+            "await withLoadCapture(url, null, async () => {",
+        ),
+        (
+            "executeFork",
+            "withLoadCapture(sourceTab.url, null, () => browser.tabs.duplicate(",
+        ),
+        (
+            "executeParallel",
+            "withLoadCapture(url, null, () => browser.tabs.create(",
+        ),
+    ] {
+        assert!(body(f).contains(call), "{f}: {call}");
+    }
+    assert!(background.contains("browser.webNavigation.onCommitted.addListener((details) => { onLoadCommit(details); onDrivenCommit(details); });"));
+    assert!(background.contains("browser.webNavigation.onErrorOccurred.addListener((details) => { if (details.frameId === 0) releaseLoadCaptures(details.tabId); });"));
+    assert!(
+        re(r"browser\.tabs\.onRemoved\.addListener\(\(tabId\) => \{[\s\S]*?\n\}\);")
+            .find(&background)
+            .expect("onRemoved")
+            .as_str()
+            .contains("releaseLoadCaptures(tabId);")
+    );
+}
+
+#[test]
+fn extension_network_lists_failed_requests_first_capped_with_its_limits() {
+    let source = content_fn(&content(), "formatNetwork");
+    let script = format!(
+        r##"const formatNetwork = new Function({source})();
+const entries = [
+  {{ entryType: "navigation", initiatorType: "navigation", name: "https://a.test/", responseStatus: 200, duration: 120.4, startTime: 0 }},
+  {{ initiatorType: "fetch", name: "https://a.test/api/data", responseStatus: 404, duration: 8.6, startTime: 50 }},
+  {{ initiatorType: "img", name: "https://cdn.test/" + "p".repeat(300), responseStatus: 0, duration: 2, startTime: 30 }},
+];
+for (let i = 0; i < 60; i++) entries.push({{ initiatorType: "script", name: "https://a.test/s" + i + ".js", responseStatus: 200, duration: 1, startTime: 100 + i }});
+const noStatus = [{{ initiatorType: "fetch", name: "https://a.test/x", duration: 3, startTime: 1 }}];
+console.log(JSON.stringify([formatNetwork(entries).split("\n"), formatNetwork(noStatus).split("\n"), formatNetwork([])]));
+"##,
+        source = json!(format!("{source}; return formatNetwork;"))
+    );
+    let Some(out) = node(&script) else {
+        return;
+    };
+    let out: Value = serde_json::from_str(&out).expect("json");
+    let lines = out[0].as_array().expect("lines");
+    assert_eq!(
+        lines[0],
+        format!("img https://cdn.test/{}… 0 2 ms", "p".repeat(200 - 17)),
+        "failed first, in start order, the URL cut to 200 characters"
+    );
+    assert_eq!(lines[1], "fetch https://a.test/api/data 404 9 ms");
+    assert_eq!(lines[2], "navigation https://a.test/ 200 120 ms");
+    assert_eq!(lines[3], "script https://a.test/s0.js 200 1 ms");
+    assert_eq!(lines.len(), 52, "50 requests, the rest counted, the limits");
+    assert_eq!(lines[50], "… 13 more");
+    let limits = lines[51].as_str().unwrap_or_default();
+    assert!(limits.starts_with("Limits: status 0 means failed, blocked, or cross-origin without timing access; requests that never got a response may be missing"));
+    assert!(!limits.contains("Firefox"));
+    assert_eq!(out[1][0], "fetch https://a.test/x ? 3 ms");
+    assert!(out[1][1]
+        .as_str()
+        .unwrap_or_default()
+        .contains("does not report status (?), as in Firefox before 129 and Safari"));
+    assert!(out[2]
+        .as_str()
+        .unwrap_or_default()
+        .starts_with("no requests recorded for this page\nLimits:"));
 }
 
 // ── Windows (pure parts; no Windows machine runs this suite yet) ───────────────────────

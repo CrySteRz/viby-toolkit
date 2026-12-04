@@ -36,7 +36,7 @@ enough evidence to reproduce it, not to speculatively patching.
 When no test reaches it yet, build the cheapest repeatable pass/fail signal you can: a script
 that exits 0 or 1, `git bisect run` between a good and a bad commit, a differential run against
 the last working version or input, a captured request replayed, and last, a one-question check
-the person runs ("did X appear? y/n"). If none can be built, stop and ask for exactly what is
+the person runs ("did X appear? y/n"). If none can be built, ask for exactly what is
 missing: the input, the environment or the access.
 
 Capture the ground truth: the real error message, the actual stack trace, the failing

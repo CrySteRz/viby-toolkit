@@ -160,6 +160,167 @@ let cachedWindowId = null;
 // Fork tracking
 const activeForks = new Map(); // forkName -> {tabId, createdAt, parentTabId}
 
+// Tabs the agent drives. Only these get page-console.js, the console recorder: the person's
+// other tabs keep their native console (DevTools sources stay theirs, and sites behind bot
+// checks see nothing changed). Kept in storage.session where it exists, because an MV3 service
+// worker restarts and would forget an in-memory set.
+const DRIVEN_KEY = "drivenTabs";
+const drivenTabs = new Set();
+let drivenLoaded = null;
+
+function loadDriven() {
+  if (!drivenLoaded) {
+    const store = browser.storage && browser.storage.session;
+    drivenLoaded = store
+      ? Promise.resolve(store.get(DRIVEN_KEY))
+        .then((saved) => { for (const id of (saved && saved[DRIVEN_KEY]) || []) drivenTabs.add(id); })
+        .catch(() => {})
+      : Promise.resolve();
+  }
+  return drivenLoaded;
+}
+
+function saveDriven() {
+  const store = browser.storage && browser.storage.session;
+  if (store) Promise.resolve(store.set({ [DRIVEN_KEY]: [...drivenTabs] })).catch(() => {});
+}
+
+// Into one frame, or every frame when frameId is undefined. Restricted pages (chrome://, the
+// extension store) refuse it; that is never the agent's problem, so failures stay silent.
+async function injectConsoleCapture(tabId, frameId) {
+  try {
+    if (browser.scripting && typeof browser.scripting.executeScript === "function") {
+      const target = frameId === undefined ? { tabId, allFrames: true } : { tabId, frameIds: [frameId] };
+      await browser.scripting.executeScript({ target, files: ["page-console.js"], world: "MAIN", injectImmediately: true });
+    } else {
+      const details = { file: "/page-console.js", runAt: "document_start" };
+      if (frameId === undefined) details.allFrames = true;
+      else details.frameId = frameId;
+      await browser.tabs.executeScript(tabId, details);
+    }
+  } catch (e) { /* not scriptable */ }
+}
+
+// The first time a tab is driven it gets the recorder at once, so console works without a reload.
+async function markDriven(tabId) {
+  if (!Number.isInteger(tabId)) return;
+  await loadDriven();
+  if (drivenTabs.has(tabId)) return;
+  drivenTabs.add(tabId);
+  saveDriven();
+  await injectConsoleCapture(tabId);
+}
+
+async function forgetDriven(tabId) {
+  await loadDriven();
+  if (drivenTabs.delete(tabId)) saveDriven();
+}
+
+// Each navigation a driven tab's frame commits gets the recorder as early as an extension can.
+async function onDrivenCommit(details) {
+  await loadDriven();
+  if (drivenTabs.has(details.tabId)) await injectConsoleCapture(details.tabId, details.frameId);
+}
+
+// A load the tool starts itself (open, reload, new tabs, fork and parallel) gets the recorder
+// from the page's first script: page-console.js is registered as a document_start content script
+// for that URL's host just before navigating, and unregistered when the tab commits (or after
+// CAPTURE_HOLD_MS, or on a navigation error). Injecting at commit alone runs after the page's
+// inline scripts. Registration failures fall back to the commit-time injection above.
+const CAPTURE_PREFIX = "viby-console-";
+const CAPTURE_HOLD_MS = 10000;
+const loadCaptures = new Map(); // tabId -> [release]
+let captureSeq = 0;
+
+// Registrations outlive a service-worker restart: drop any a previous worker left behind.
+async function clearLeftoverCaptures() {
+  try {
+    if (!browser.scripting || typeof browser.scripting.getRegisteredContentScripts !== "function") return;
+    const ids = (await browser.scripting.getRegisteredContentScripts())
+      .map((s) => s.id)
+      .filter((id) => typeof id === "string" && id.startsWith(CAPTURE_PREFIX));
+    if (ids.length) await browser.scripting.unregisterContentScripts({ ids });
+  } catch (e) { /* nothing to clear */ }
+}
+const leftoverCapturesCleared = clearLeftoverCaptures();
+
+// "https://shop.test/*" for an http(s) URL (match patterns ignore ports), else null.
+function capturePattern(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return `${u.protocol}//${u.hostname}/*`;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Registers the recorder for the URL's host; returns its release function, or null.
+async function registerLoadCapture(url) {
+  const pattern = capturePattern(url);
+  if (!pattern) return null;
+  await leftoverCapturesCleared;
+  try {
+    if (browser.scripting && typeof browser.scripting.registerContentScripts === "function") {
+      const id = `${CAPTURE_PREFIX}${Date.now().toString(36)}-${++captureSeq}`;
+      await browser.scripting.registerContentScripts([{
+        id, matches: [pattern], js: ["page-console.js"], runAt: "document_start",
+        world: "MAIN", allFrames: true, persistAcrossSessions: false
+      }]);
+      return () => Promise.resolve().then(() => browser.scripting.unregisterContentScripts({ ids: [id] })).catch(() => {});
+    }
+    if (browser.contentScripts && typeof browser.contentScripts.register === "function") {
+      const handle = await browser.contentScripts.register({
+        matches: [pattern], js: [{ file: "/page-console.js" }], runAt: "document_start", allFrames: true
+      });
+      return () => Promise.resolve().then(() => handle.unregister()).catch(() => {});
+    }
+  } catch (e) { /* commit-time injection still covers the tab */ }
+  return null;
+}
+
+function holdLoadCapture(tabId, release) {
+  let timer = null;
+  const done = () => {
+    clearTimeout(timer);
+    const list = (loadCaptures.get(tabId) || []).filter((f) => f !== done);
+    if (list.length) loadCaptures.set(tabId, list);
+    else loadCaptures.delete(tabId);
+    release();
+  };
+  timer = setTimeout(done, CAPTURE_HOLD_MS);
+  loadCaptures.set(tabId, (loadCaptures.get(tabId) || []).concat(done));
+}
+
+function releaseLoadCaptures(tabId) {
+  for (const done of loadCaptures.get(tabId) || []) done();
+}
+
+// The tab's own document committed (not the blank one a new tab starts with), or failed.
+function onLoadCommit(details) {
+  if (details.frameId === 0 && details.url !== "about:blank") releaseLoadCaptures(details.tabId);
+}
+
+// Runs navigate() with the recorder registered for url. tabId is the tab when it is known
+// already; otherwise navigate() returns the new tab (or a window holding it).
+async function withLoadCapture(url, tabId, navigate) {
+  const release = await registerLoadCapture(url);
+  if (release && Number.isInteger(tabId)) holdLoadCapture(tabId, release);
+  let result;
+  try {
+    result = await navigate();
+  } catch (err) {
+    if (release) (Number.isInteger(tabId) ? releaseLoadCaptures(tabId) : release());
+    throw err;
+  }
+  if (release && !Number.isInteger(tabId)) {
+    const created = result && Array.isArray(result.tabs) ? result.tabs[0] : result;
+    if (created && Number.isInteger(created.id)) holdLoadCapture(created.id, release);
+    else release();
+  }
+  return result;
+}
+
 // AI control tracking
 let isConnected = false;
 let activeRequests = 0;
@@ -366,6 +527,7 @@ async function dispatchAction(action, params, profile) {
   if (params && params.fork && activeForks.has(params.fork)) {
     params = { ...params, tabId: activeForks.get(params.fork).tabId };
   }
+  if (action !== "closeTab" && params && Number.isInteger(params.tabId)) await markDriven(params.tabId);
 
   switch (action) {
     case "ping":
@@ -437,6 +599,10 @@ async function dispatchAction(action, params, profile) {
       return sendToContent("preexplore", params, profile);
     case "screenshot":
       return captureScreenshot(params);
+    case "getConsole":
+      return sendToContent("getConsole", params, profile);
+    case "getNetwork":
+      return sendToContent("getNetwork", params, profile);
 
     // Control Flow
     case "tryUntil":
@@ -651,8 +817,10 @@ async function executeParallel(params, profile) {
       const branchStart = profile ? performance.now() : 0;
 
       // Create new tab for this branch
-      const tab = await browser.tabs.create({ url: branch.url || "about:blank", active: false });
+      const url = branch.url || "about:blank";
+      const tab = await withLoadCapture(url, null, () => browser.tabs.create({ url, active: false }));
       createdTabs.push(tab.id);
+      await markDriven(tab.id);
 
       // Wait for page load if URL provided
       if (branch.url) {
@@ -823,30 +991,30 @@ async function openSessionTarget(params, options = {}) {
   const url = params?.url || "about:blank";
   const sandbox = params?.sandbox === true;
   const openInWindow = options.openInWindow === true || sandbox;
-  let tab;
-
-  if (openInWindow) {
-    const createdWindow = await browser.windows.create({
-      url,
-      incognito: sandbox,
-      focused: params?.focus ?? options.defaultFocus ?? true
-    });
-    tab = createdWindow.tabs[0];
-  } else {
+  const tab = await withLoadCapture(url, null, async () => {
+    if (openInWindow) {
+      const createdWindow = await browser.windows.create({
+        url,
+        incognito: sandbox,
+        focused: params?.focus ?? options.defaultFocus ?? true
+      });
+      return createdWindow.tabs[0];
+    }
     const createProps = { url, active: params?.focus === true };
     if (Number.isInteger(params?.windowId)) {
       createProps.windowId = params.windowId;
       createProps.active = true;
     }
     try {
-      tab = await browser.tabs.create(createProps);
+      return await browser.tabs.create(createProps);
     } catch (err) {
       // Every window is closed while the browser still runs: open one for the tab.
       if (!/no current window/i.test(String(err && err.message))) throw err;
       const createdWindow = await browser.windows.create({ url, focused: params?.focus === true });
-      tab = createdWindow.tabs[0];
+      return createdWindow.tabs[0];
     }
-  }
+  });
+  await markDriven(tab.id);
 
   const loadWarning = url !== "about:blank" && params?.wait !== false
     ? await waitForLoadOrWarn(tab.id, params?.timeoutMs || 15000)
@@ -931,7 +1099,8 @@ async function executeFork(params, profile) {
     const name = path.name || `fork-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     // Duplicate the tab
-    const newTab = await browser.tabs.duplicate(sourceTabId);
+    const newTab = await withLoadCapture(sourceTab.url, null, () => browser.tabs.duplicate(sourceTabId));
+    await markDriven(newTab.id);
 
     // Store fork info
     activeForks.set(name, {
@@ -1071,7 +1240,8 @@ async function reloadTab(params) {
   // Listen before reloading, so a fast reload's "complete" is not missed.
   const loaded = params?.wait !== false ? waitForLoadOrWarn(tabId, params?.timeoutMs) : Promise.resolve(undefined);
   try {
-    await browser.tabs.reload(tabId, { bypassCache: params?.bypassCache === true });
+    const { url } = await browser.tabs.get(tabId);
+    await withLoadCapture(url, tabId, () => browser.tabs.reload(tabId, { bypassCache: params?.bypassCache === true }));
   } catch (err) {
     loaded.catch(() => {});
     throw err;
@@ -1095,11 +1265,12 @@ async function navigateTo(params) {
   if (params.newTab) {
     const createProps = { url: params.url, active: true };
     if (Number.isInteger(params.windowId)) createProps.windowId = params.windowId;
-    const tab = await browser.tabs.create(createProps);
+    const tab = await withLoadCapture(params.url, null, () => browser.tabs.create(createProps));
     tabId = tab.id;
+    await markDriven(tabId);
   } else {
     tabId = await resolveTabId(params);
-    await browser.tabs.update(tabId, { url: params.url });
+    await withLoadCapture(params.url, tabId, () => browser.tabs.update(tabId, { url: params.url }));
   }
   const loadWarning = params.wait !== false ? await waitForLoadOrWarn(tabId, params.timeoutMs) : undefined;
 
@@ -1261,7 +1432,12 @@ browser.tabs.onActivated.addListener(({ tabId, windowId }) => {
   cachedWindowId = windowId;
 });
 
+browser.webNavigation.onCommitted.addListener((details) => { onLoadCommit(details); onDrivenCommit(details); });
+browser.webNavigation.onErrorOccurred.addListener((details) => { if (details.frameId === 0) releaseLoadCaptures(details.tabId); });
+
 browser.tabs.onRemoved.addListener((tabId) => {
+  forgetDriven(tabId);
+  releaseLoadCaptures(tabId);
   if (tabId === cachedActiveTabId) {
     cachedActiveTabId = null;
     cachedWindowId = null;

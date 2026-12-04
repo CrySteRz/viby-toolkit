@@ -10,7 +10,8 @@
 #   4. No cargo: say in one line what to run, so Claude can do it.
 #
 # The cache is keyed on the plugin version, so a plugin update brings a new binary on its next
-# call. Older versions are removed except the one before, which a running session may still use.
+# call. Older versions are removed except the one before and any installed in the last week:
+# sessions started before an update keep running their own version's binary.
 #
 # Windows (Git Bash): Windows starts MCP servers without a shell and adds .exe to a command with
 # no extension, so `launcher/viby` there means `launcher/viby.exe`. `viby --install` (run by the
@@ -117,11 +118,14 @@ build() {
 }
 
 prune() {
-  # Keep this version and the newest other one.
+  # Keep this version, the newest other one, and any other installed in the last week: a session
+  # opened before an update still runs its own version's binary. Delete only what find reports
+  # as older, so a find that fails deletes nothing.
   keep_other=$(ls -t "$cache" 2>/dev/null | grep -v -e "^$version\$" -e '^\.' | head -n 1)
   for d in "$cache"/*; do
     entry=$(basename -- "$d") # not $name: place_beside needs it after this
-    [ "$entry" = "$version" ] || [ "$entry" = "$keep_other" ] || rm -rf "$d"
+    [ "$entry" = "$version" ] || [ "$entry" = "$keep_other" ] && continue
+    [ -n "$(find "$d" -prune -mtime +7 2>/dev/null)" ] && rm -rf "$d"
   done
 }
 

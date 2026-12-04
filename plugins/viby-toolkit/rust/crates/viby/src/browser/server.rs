@@ -214,12 +214,14 @@ impl From<String> for CallError {
 }
 
 /// Reads that can run again safely when the page moved under them.
-const READ_ONLY_RETRY: [&str; 5] = [
+const READ_ONLY_RETRY: [&str; 7] = [
     "wait",
     "snapshot",
     "get_content",
     "interactables",
     "screenshot",
+    "console",
+    "network",
 ];
 
 fn is_transient(error: Option<&str>) -> bool {

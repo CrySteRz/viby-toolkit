@@ -3,8 +3,9 @@
 //! Prints one line:
 //!   <model> · ctx NN% · cache NN% · 5h NN% · 7d NN% · $C.CC
 //!
-//!   ctx    percentage of the context window in use (context_window.used_percentage,
-//!          which is input-only: input + cache_creation + cache_read). Colour-banded
+//!   ctx    context_window.used_percentage: input + cache_creation + cache_read. Since
+//!          Claude Code 2.1.336 it counts against the auto-compact window, as /context does,
+//!          so 100% is where compaction fires, not the model's full window. Colour-banded
 //!          green <60 / yellow <80 / red, matching the 40-60% target the toolkit aims for.
 //!   cache  cache-read share of input tokens: confirms the prompt cache is being reused.
 //!          On a subscription, cache hits are the cheapest tokens you have.

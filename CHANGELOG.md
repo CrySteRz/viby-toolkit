@@ -1,5 +1,58 @@
 # Changelog
 
+## 3.5.0
+
+**The browser tool gains what agent-browser had, in the person's own browser.** Measured in a trial
+against vercel-labs/agent-browser on a page with known answers
+(`docs/decisions/2026-12-04-agent-browser-trial.md`).
+- A click by selector or text refuses when another element covers the target and names it
+  ("#save is covered by div#modal"). Before, it clicked straight through a modal and reported
+  success.
+- `console`: errors, warnings, uncaught errors and rejected promises since the page loaded.
+- `network`: the page's requests from the Performance API, failures first.
+- The console recorder runs only in tabs the agent drives, never in the person's own browsing:
+  wrapping console functions on every page would point their DevTools at the extension and
+  alter native functions that bot checks look at. For pages the tool opens or reloads, it is
+  registered for that site just before the load and removed once the page commits.
+- A click whose target ignores the pointer (`pointer-events: none`, such as an icon inside a
+  button) passes when the element under it is the target's own ancestor.
+- Checked live in Brave with a local build: covered click, console, network and the
+  pointer-events case. Extension 0.11.1.
+
+**Turn caps and update fixes from the owner's usage.**
+- reviewer and implementer carry a stated budget (32 and 50 tool calls) below their turn caps.
+  In the owner's workflows, 8 of 78 reviewers and 4 of 10 implementers hit the cap and returned
+  nothing.
+- The launcher no longer deletes a binary that a session opened before an update still runs. It
+  keeps this version, the newest other one, and any installed in the last week. Two tests pin
+  both halves.
+- The contract ends a turn on what changed and the one next step, and asks a pending question
+  once rather than in every reply.
+- The browser agent is described as the one to send for a site the person is signed in to,
+  instead of click-by-click steps. It returns large data as text unless the caller names a file.
+- verify: let a probe print its errors, and find a run's process with `pgrep -x`, never
+  `pgrep -f`. The five read-only agents name each backup after the file's full path.
+
+**3.4.2's rules, checked.** An independent audit, cut back by two skeptics.
+- The skeptic counts a deliberate change as real when something still depends on the old
+  behaviour or it breaks a documented requirement; the commit message no longer decides.
+- secure lists an unconfirmed finding after the confirmed ones of its bucket instead of
+  dropping its severity.
+- The ui x/y-click advice is gone. Screenshots are devicePixelRatio times CSS pixels, so it
+  likely misclicked on high-density screens; the covered-click refusal replaces it.
+- The 100-call paragraph folds into the existing split rule in `workflow-orchestration.md`.
+- The opus-dispatch figure carries its source's "upper bound" caveat.
+- "Cache hits aren't billed" now says a cache read costs a tenth of fresh input.
+- brainstorm asks the independent open questions together, in one round, recommended option
+  first.
+- debug no longer stops evidence-gathering to ask.
+
+**Platform.** context-discipline and the statusline comment follow Claude Code 2.1.334
+(auto-compaction near 400K on most 1M models) and 2.1.336 (`used_percentage` counts against the
+auto-compact window).
+
+Study: `docs/studies/2026-12-04-improvement-round.md`.
+
 ## 3.4.2
 
 **Rules taken from a colleague's skill library.** Prose only; no code changes.

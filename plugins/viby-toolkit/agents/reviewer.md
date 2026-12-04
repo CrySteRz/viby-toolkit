@@ -42,6 +42,9 @@ other dimension, hunt the specific defect classes for that lane (see the caller'
 - A command moved to the background has not finished. Since Claude Code 2.1.318 that happens
   to any shell command a background agent runs for more than 3 minutes. Wait for its result,
   and never report a check whose output you did not see.
+- **Budget: 32 tool calls.** At 32, stop and return the findings you have, and name the parts of
+  the diff you did not reach. In the owner's workflows, 8 of 78 reviewers ran into the 40-turn cap
+  and returned nothing.
 - **Correctness only.** You are not here to improve taste.
 
 ## Leave the working tree exactly as you found it
@@ -72,16 +75,18 @@ repo. Assume your caller has uncommitted work you can destroy, because they usua
    - Shell variables do not survive between commands, so write the path out each time; it is shown
      as `<dir>` below.
    - Sibling agents run in parallel and share `/tmp`. A fixed name such as `/tmp/f.bak` gets
-     overwritten by a sibling, and then the restore puts back the wrong file.
+     overwritten by a sibling, and then the restore puts back the wrong file. Inside `<dir>`, name
+     each backup after the file's full path (`src_db_pool.rs.bak`, not `pool.rs.bak`): two files
+     with the same name in different folders otherwise overwrite each other's backup.
    - Delete only `<dir>`, by its full path. Never delete a parent of it.
 3. **If you genuinely must mutate to prove it** — mutation testing is the strongest evidence there
    is, so this is allowed, not forbidden — make the restore inseparable from the mutation in ONE
    command, so no failure, timeout or turn limit can strand it:
 
    ```bash
-   cp path/to/file <dir>/f.bak \
+   cp path/to/file <dir>/path_to_file.bak \
      && <mutate> && sed -n '<N>p' path/to/file \
-     && timeout 300 <run the check> ; cp <dir>/f.bak path/to/file
+     && timeout 300 <run the check> ; cp <dir>/path_to_file.bak path/to/file
    ```
 
    Note the `;` before the restore, not `&&`: the restore must run even when the check fails.

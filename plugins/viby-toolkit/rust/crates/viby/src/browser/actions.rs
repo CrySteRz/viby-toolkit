@@ -18,6 +18,7 @@ pub const TOOL_DESCRIPTION: &str = concat!(
     "or pick one with list_tabs then select_tab (new_window only when a window of its own is asked for; sandbox=true a private one). ",
     "Close the tabs you opened with close_tab when the task is done. Read the page with action='snapshot' (annotated: every ",
     "control with a CSS selector) and act with the selectors it shows. Use action='wait', never sleep. ",
+    "action='console' reads page errors and warnings; action='network' lists requests with their status. ",
     "Save round trips with batch (several steps in one tab), try_until (first alternative that works), ",
     "fork (copies of this tab to try paths side by side) and parallel (several pages at once in background tabs). ",
     "For a multi-step task in one tab, hand it to the viby-toolkit:browser agent instead of driving ",
@@ -25,7 +26,7 @@ pub const TOOL_DESCRIPTION: &str = concat!(
     "one-time codes or payment details: ask the person to do that step in the tab, then continue.",
 );
 
-pub const ACTIONS: [&str; 31] = [
+pub const ACTIONS: [&str; 33] = [
     "status",
     "setup",
     "list_tabs",
@@ -47,6 +48,8 @@ pub const ACTIONS: [&str; 31] = [
     "wait",
     "screenshot",
     "eval",
+    "console",
+    "network",
     "scroll",
     "upload",
     "drop_file",
@@ -73,7 +76,7 @@ const TABLESS: [&str; 8] = [
     "parallel",
 ];
 /// What batch, fork and parallel steps may do: work inside one tab. The host enforces the same list.
-const STEP_ACTIONS: [&str; 13] = [
+const STEP_ACTIONS: [&str; 15] = [
     "open",
     "reload",
     "snapshot",
@@ -85,10 +88,12 @@ const STEP_ACTIONS: [&str; 13] = [
     "select",
     "wait",
     "eval",
+    "console",
+    "network",
     "scroll",
     "press",
 ];
-const STEP_VERBS: [&str; 11] = [
+const STEP_VERBS: [&str; 13] = [
     "navigate",
     "reloadTab",
     "getContent",
@@ -98,6 +103,8 @@ const STEP_VERBS: [&str; 11] = [
     "fillForm",
     "waitFor",
     "evaluate",
+    "getConsole",
+    "getNetwork",
     "scroll",
     "pressKey",
 ];
@@ -116,7 +123,7 @@ fn step_schema() -> Value {
 pub fn input_schema() -> Value {
     // Two halves: one json! this deep passes the macro's recursion limit.
     let mut properties = json!({
-            "action": { "type": "string", "enum": ACTIONS },
+            "action": { "type": "string", "enum": ACTIONS.as_slice() },
             "browser": { "type": "string", "enum": ["brave", "chrome", "chromium", "edge", "firefox"], "description": "Which connected browser; needed only when several are connected." },
             "tab_id": { "type": "integer", "description": "Target tab. Defaults to this session's tab." },
             "frame_id": { "type": "integer", "description": "Target frame (from list_frames). Default: main frame." },
@@ -147,7 +154,7 @@ pub fn input_schema() -> Value {
                     "properties": { "selector": { "type": "string" }, "value": { "type": "string" }, "checked": { "type": "boolean" } },
                 },
             },
-            "clear": { "type": "boolean", "description": "type: clear the field first." },
+            "clear": { "type": "boolean", "description": "type: clear the field first. console: empty the log after reading it." },
             "submit": { "type": "boolean", "description": "type: submit the form after typing." },
             "focus": { "type": "boolean", "description": "select_tab/new_tab: bring the tab to the front." },
             "wait": { "type": "boolean", "description": "open: wait for the page to load (default true)." },
@@ -559,6 +566,21 @@ pub fn bridge_request(
             r("waitFor", Value::Object(p))
         }
         "screenshot" => r("screenshot", Value::Object(p)),
+        "console" | "network" => {
+            let mut m = tab_only(&p);
+            if let Some(f) = p.get("frameId") {
+                m.insert("frameId".into(), f.clone());
+            }
+            if action == "console" && is_true("clear") {
+                m.insert("clear".into(), json!(true));
+            }
+            let verb = if action == "console" {
+                "getConsole"
+            } else {
+                "getNetwork"
+            };
+            r(verb, Value::Object(m))
+        }
         "eval" => {
             p.insert(
                 "script".into(),
@@ -1150,6 +1172,11 @@ pub fn format_result(action: &str, result: &Value, input: &Value) -> Vec<Value> 
                 })
                 .collect();
             return vec![text_block(clip(lines.join("\n\n")))];
+        }
+    }
+    if matches!(action, "console" | "network") {
+        if let Some(text) = field("text").and_then(Value::as_str) {
+            return vec![text_block(clip(text.to_string()))];
         }
     }
     if action == "eval" && result.is_object() {

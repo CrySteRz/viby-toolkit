@@ -73,16 +73,18 @@ repo. Assume your caller has uncommitted work you can destroy, because they usua
    - Shell variables do not survive between commands, so write the path out each time; it is shown
      as `<dir>` below.
    - Sibling agents run in parallel and share `/tmp`. A fixed name such as `/tmp/f.bak` gets
-     overwritten by a sibling, and then the restore puts back the wrong file.
+     overwritten by a sibling, and then the restore puts back the wrong file. Inside `<dir>`, name
+     each backup after the file's full path (`src_db_pool.rs.bak`, not `pool.rs.bak`): two files
+     with the same name in different folders otherwise overwrite each other's backup.
    - Delete only `<dir>`, by its full path. Never delete a parent of it.
 3. **If you genuinely must mutate to prove it** — mutation testing is the strongest evidence there
    is, so this is allowed, not forbidden — make the restore inseparable from the mutation in ONE
    command, so no failure, timeout or turn limit can strand it:
 
    ```bash
-   cp path/to/file <dir>/f.bak \
+   cp path/to/file <dir>/path_to_file.bak \
      && <mutate> && sed -n '<N>p' path/to/file \
-     && timeout 300 <run the check> ; cp <dir>/f.bak path/to/file
+     && timeout 300 <run the check> ; cp <dir>/path_to_file.bak path/to/file
    ```
 
    Note the `;` before the restore, not `&&`: the restore must run even when the check fails.

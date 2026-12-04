@@ -44,6 +44,8 @@ const ALLOWED_ACTIONS: &[&str] = &[
     "getInteractables",
     "screenshot",
     "evaluate",
+    "getConsole",
+    "getNetwork",
     "scroll",
     "uploadFile",
     "dropFile",
@@ -68,6 +70,8 @@ const NESTED_ACTIONS: &[&str] = &[
     "getContent",
     "getInteractables",
     "evaluate",
+    "getConsole",
+    "getNetwork",
     "scroll",
     "pressKey",
 ];

@@ -223,8 +223,10 @@ these are rules, not tips.
     again from the start.
   - Hold the cap with a slot gate in the script.
   - Have builders commit after each finished piece, so a cut run loses little.
-  - Split any run whose context would pass about 100 turns into stages. For example, one agent runs
-    and saves evidence, then a fresh agent writes it up.
+  - Split any run whose context would pass about 100 turns into stages at natural steps, each
+    ending in a hand-off note: steps done, commits, files, the state of each check, what the next
+    stage needs. For example, one agent runs and saves evidence, then a fresh agent writes it up.
+    Do not split where the next stage must re-read a large codebase before its first edit.
 - **Disk and processes are cost too; agents leave nothing behind.** Every agent that builds deletes
   the build output of any copy it made, drops the databases it created, and checks before returning
   that no test process it started is still alive. Planted-fault and mutation runs go under

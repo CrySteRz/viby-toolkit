@@ -41,13 +41,13 @@ paid that cost.
 1. **Understand the real goal.** Restate what the user actually wants and *why* — the
    underlying need, not just the stated feature. Separate the goal from one particular
    solution to it.
-2. **Ask clarifying questions ONE AT A TIME.** Don't dump a questionnaire. Ask the single
-   most decision-relevant question, use the answer to inform the next. Stop when the
-   remaining unknowns wouldn't change the design. Use the AskUserQuestion tool for crisp
-   either/or choices. Ask only what the person alone can answer: goals, taste, constraints,
-   priorities. A fact the code, the docs or a search can settle, look up. A technical call with
-   a clear convention, make, and say "Decided: X, because Y" so it can be overruled. Ask first
-   the question the others hang on, never one whose answer depends on a question still open.
+2. **Ask in rounds, not a questionnaire.** Put the decisions that are open now and independent
+   of each other into one AskUserQuestion call (up to 4), each with the recommended option
+   first; a question whose answer depends on one still open waits for the next round. Stop when
+   the remaining unknowns wouldn't change the design. Ask only what the person alone can answer:
+   goals, taste, constraints, priorities. A fact the code, the docs or a search can settle, look
+   up. A technical call with a clear convention, make, and say "Decided: X, because Y" so it can
+   be overruled.
 3. **Explore alternatives.** Propose **2–3 genuinely different approaches** with honest
    trade-offs (complexity, risk, effort, reversibility), and **recommend one** with a
    reason. Don't present a single option as if it were the only way; don't present a fake

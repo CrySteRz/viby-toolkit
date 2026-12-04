@@ -24,8 +24,9 @@ hedging on work it managed earlier, **suspect context pressure before suspecting
 window does not exempt you — degradation was severe at 100k in windows many times that.
 
 Target **40–60% utilization** (Frequent Intentional Compaction). Reserve headroom for iteration and
-error handling. Auto-compaction at ~90% produces noisy summaries; compact *early*, at task
-boundaries, on purpose.
+error handling. Auto-compaction can fire well before the window fills (near 400K tokens on most
+1M models since Claude Code 2.1.334, wherever `/autocompact` sets it) and produces noisy
+summaries; compact *early*, at task boundaries, on purpose.
 
 ## Compact with a ledger, not blindly
 

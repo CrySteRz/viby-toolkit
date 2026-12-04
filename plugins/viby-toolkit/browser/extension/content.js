@@ -520,6 +520,35 @@ function elementSummary(el) {
   };
 }
 
+// "div#modal "Accept cookies"": enough of an element for the model to find it in a snapshot.
+function describeElement(el) {
+  const tag = String(el.tagName || "element").toLowerCase();
+  const firstClass = typeof el.className === "string" ? el.className.trim().split(/\s+/)[0] : "";
+  const name = tag + (el.id ? "#" + el.id : firstClass ? "." + firstClass : "");
+  const text = String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+  if (!text) return name;
+  return name + " \"" + (text.length > 40 ? text.slice(0, 40).trimEnd() + "…" : text) + "\"";
+}
+
+// The element a person's click at the target's centre would land on, when that is not the
+// target: null means the click may go ahead. A hit inside the target, a label for it, the shadow
+// host it lives in, or a centre outside the viewport (no hit) all count as the target.
+function clickCoverer(target) {
+  const rect = target.getBoundingClientRect();
+  if (!rect.width && !rect.height) return null;
+  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  if (!hit || hit === target || target.contains(hit)) return null;
+  // A target that ignores the pointer (an icon or text inside a button) passes a person's click to
+  // what lies under it; when that is its own ancestor, the click lands where it would bubble anyway.
+  if (hit.contains(target) && typeof getComputedStyle === "function" && getComputedStyle(target).pointerEvents === "none") return null;
+  const label = hit.closest ? hit.closest("label") : null;
+  if (label && (label.control === target || label.contains(target))) return null;
+  for (let root = target.getRootNode ? target.getRootNode() : null; root && root.host; root = root.host.getRootNode()) {
+    if (root.host === hit) return null;
+  }
+  return hit;
+}
+
 async function handleClick(params) {
   const resolved = resolveElementDetailed(params || {});
   if (resolved.matchType === "fallback") {
@@ -536,6 +565,14 @@ async function handleClick(params) {
   if (!target) throw new Error("Element not found");
   if (params.scrollIntoView !== false && target.scrollIntoView) {
     target.scrollIntoView({ block: "center", inline: "center" });
+  }
+  // By selector or text, refuse what a person could not click: the x/y click hits what is there.
+  if (resolved.matchType !== "coordinates") {
+    const coverer = clickCoverer(target);
+    if (coverer) {
+      const named = params.selector || `text "${params.text}"`;
+      throw new Error(`${named} is covered by ${describeElement(coverer)} at its click point; dismiss or act on the covering element first (it is often a dialog, banner or sticky header).`);
+    }
   }
   if (target.focus) target.focus({ preventScroll: true });
 
@@ -1668,6 +1705,67 @@ function handleDropFile(params) {
   };
 }
 
+const CONSOLE_REQUEST = "__viby_console_request";
+const CONSOLE_REPLY = "__viby_console_reply";
+
+// Asks page-console.js (injected into driven tabs, page world) for what it recorded. Both events are
+// dispatched synchronously, so the reply is in before dispatchEvent returns; none means the
+// recorder never ran in this page.
+function readConsoleCapture(clear) {
+  let reply = null;
+  const onReply = (event) => { reply = event.detail; };
+  document.addEventListener(CONSOLE_REPLY, onReply);
+  try {
+    document.dispatchEvent(new CustomEvent(CONSOLE_REQUEST, { detail: clear ? "clear" : "read" }));
+  } finally {
+    document.removeEventListener(CONSOLE_REPLY, onReply);
+  }
+  if (typeof reply !== "string") return null;
+  try { return JSON.parse(reply); } catch (e) { return null; }
+}
+
+function handleConsole(params) {
+  const capture = readConsoleCapture(Boolean(params && params.clear));
+  if (!capture || !Array.isArray(capture.entries)) {
+    return { text: "No console capture in this page: capture starts when the agent first drives this tab. Reload it (action='reload') and repeat the steps: a load the tool starts is captured from its first script." };
+  }
+  if (!capture.entries.length) return { text: "no console errors or warnings since capture started (loads the tool started are covered from their first script; others may miss the earliest messages)" };
+  const lines = capture.entries.map((e) => `[${e.kind}] ${e.text}`);
+  if (capture.dropped > 0) lines.unshift(`… ${capture.dropped} earlier entries dropped (the last 200 are kept)`);
+  return { text: lines.join("\n") };
+}
+
+// One line per request from the Performance API, failed ones first. Requests that never got a
+// response (DNS, CORS, blocked) usually leave no entry at all, so the output says so.
+function formatNetwork(entries) {
+  const MAX_LINES = 50;
+  const hasStatus = entries.some((e) => typeof e.responseStatus === "number");
+  const rows = entries
+    .map((e) => ({
+      type: e.initiatorType || e.entryType || "other",
+      url: String(e.name || "").length > 200 ? String(e.name).slice(0, 200) + "…" : String(e.name || ""),
+      status: typeof e.responseStatus === "number" ? e.responseStatus : null,
+      ms: Math.round(e.duration || 0),
+      start: e.startTime || 0,
+    }))
+    .sort((a, b) => a.start - b.start);
+  const failed = (r) => r.status !== null && (r.status === 0 || r.status >= 400);
+  const ordered = rows.filter(failed).concat(rows.filter((r) => !failed(r)));
+  const lines = ordered.slice(0, MAX_LINES).map((r) => `${r.type} ${r.url} ${r.status === null ? "?" : r.status} ${r.ms} ms`);
+  if (!lines.length) lines.push("no requests recorded for this page");
+  if (ordered.length > MAX_LINES) lines.push(`… ${ordered.length - MAX_LINES} more`);
+  lines.push(
+    "Limits: status 0 means failed, blocked, or cross-origin without timing access; requests that never got a response may be missing" +
+    (hasStatus || !rows.length ? "." : "; this browser does not report status (?), as in Firefox before 129 and Safari.")
+  );
+  return lines.join("\n");
+}
+
+function handleNetwork() {
+  const entries = performance.getEntriesByType("navigation").concat(performance.getEntriesByType("resource"));
+  return { text: formatNetwork(entries) };
+}
+
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "agent-bridge") return undefined;
   const params = message.params || {};
@@ -1703,6 +1801,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return handleDropFile(params);
       case "pressKey":
         return handlePressKey(params);
+      case "getConsole":
+        return handleConsole(params);
+      case "getNetwork":
+        return handleNetwork(params);
       default:
         throw new Error(`Unknown content action: ${message.action}`);
     }
