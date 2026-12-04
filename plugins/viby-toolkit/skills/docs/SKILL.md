@@ -55,6 +55,11 @@ documentation quietly fails.
   fix. This is the most-read paragraph in any doc and usually the missing one.
 - **Say what it does *not* do**, and the nearest alternative.
 - **Prefer specifics to hedges.** "Takes about 30 seconds on a laptop" beats "may take some time".
+- **Reread it for machine tells before handing it over**: praise words ("powerful", "seamless",
+  "robust"), "serves as" where "is" will do, "not just X but Y", lists of three by reflex, the same
+  thing under rotating synonyms, signposting ("Let's dive in", "It's worth noting"), abstract
+  nouns standing in for the mechanism, and a closing summary of what was just said. Name the
+  mechanism or the number instead.
 
 ## 4. Write the PR description a reviewer can act on
 

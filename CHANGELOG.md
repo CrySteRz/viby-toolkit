@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.4.2
+
+**Rules taken from a colleague's skill library.** Prose only; no code changes.
+- **model-routing:** an opus dispatch names the row it meets, or goes out on sonnet. In that
+  library's 624 agent runs, 33 of 204 opus builds met no row and wrote 3.26M of 14.3M opus output
+  tokens.
+- **model-routing:** size a dispatched build under about 100 tool calls. The 29% of runs past 100
+  carried 78% of cache reads. Split at natural steps with a hand-off note, except when the next
+  part would re-read a large codebase.
+- **implementer, worker:** problems seen outside the task go under "Noticed, not touched", with
+  `file:line`, not into the diff.
+- **brainstorm:** ask only what the person alone can answer; look up facts, make conventional
+  calls and say "Decided: X, because Y".
+- **debug:** with no test reaching the bug, build the cheapest pass/fail loop (script, `git bisect
+  run`, differential run, replay). After three refuted hypotheses, re-read the path end to end.
+- **secure:** an unconfirmed finding gets no severity, and severity never exceeds the impact shown.
+- **skeptic:** a change the diff makes on purpose is a defect only if something still depends on
+  the old behaviour.
+- **review api-contract:** covers env vars, config keys, ports, CLI flags and scripts.
+- **docs:** reread for machine tells before handing prose over.
+- **ui:** where an overlay can cover the target, click by x/y; a click by selector fires under a
+  modal.
+
+Study: `docs/studies/2026-12-04-colleague-library-review.md`.
+
 ## 3.4.1
 
 **`viby check-study` accepts a `## Status` heading.** Its status pattern needed a colon or a space

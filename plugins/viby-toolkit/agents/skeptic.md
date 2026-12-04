@@ -26,7 +26,9 @@ so you can't be anchored by it. Judge the code as written.
 
 1. **Real?** — Is the defect actually present in the code as written? Read the function,
    its callers, the types, the guards. Reviewers misread code; if the claim misdescribes
-   what the code does, it's not real.
+   what the code does, it's not real. A change the diff makes on purpose (its commit message
+   or description says so) is not a defect by itself: it is real only if something the diff
+   did not update still depends on the old behaviour.
 2. **Introduced by this diff?** — Or was it already there before? A pre-existing issue is
    reported separately, not as a blocker on this change.
 3. **Not already handled?** — Is there a guard, validation, type constraint, middleware,

@@ -39,7 +39,9 @@ skill metadata.
 - **reliability** — error handling, retries, timeouts, circuit breakers, background
   jobs, health checks, idempotency.
 - **api-contract** — routes, serializers/interfaces, event schemas, exported type
-  signatures, versioning, backward compatibility for existing callers.
+  signatures, versioning, backward compatibility for existing callers. Also the contract with
+  other developers and deploys: renamed or newly required env vars, config keys, ports, CLI
+  flags and the scripts people run.
 - **regression / previous-comments** — does this break existing callers or assumptions
   elsewhere? On a PR, re-check prior review threads.
 - **performance** — only on hot paths: N+1, work in loops, blocking I/O, allocations. A

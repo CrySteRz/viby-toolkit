@@ -44,7 +44,10 @@ paid that cost.
 2. **Ask clarifying questions ONE AT A TIME.** Don't dump a questionnaire. Ask the single
    most decision-relevant question, use the answer to inform the next. Stop when the
    remaining unknowns wouldn't change the design. Use the AskUserQuestion tool for crisp
-   either/or choices.
+   either/or choices. Ask only what the person alone can answer: goals, taste, constraints,
+   priorities. A fact the code, the docs or a search can settle, look up. A technical call with
+   a clear convention, make, and say "Decided: X, because Y" so it can be overruled. Ask first
+   the question the others hang on, never one whose answer depends on a question still open.
 3. **Explore alternatives.** Propose **2–3 genuinely different approaches** with honest
    trade-offs (complexity, risk, effort, reversibility), and **recommend one** with a
    reason. Don't present a single option as if it were the only way; don't present a fake

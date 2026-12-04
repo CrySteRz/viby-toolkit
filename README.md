@@ -201,7 +201,7 @@ plugins/viby-toolkit/
   rust/                             Cargo workspace: crates/viby (the binary), xtask (the gate)
 tests/routing/                      checks that prompts route to the right skill (Python)
 tests/outcome/                      checks whether forcing a skill beats no skill on graded tasks (Python)
-docs/                               plans, decisions, research, provenance
+docs/                               plans, decisions, research
 ```
 
 The workspace sits inside the plugin because an install copies only `plugins/viby-toolkit`, and
@@ -236,6 +236,5 @@ skills and agents project-agnostic; anything project-specific belongs in that pr
 ## Background
 
 - `/viby-toolkit:principles` is the full operating contract.
-- `docs/provenance.md` lists the research and spikes behind each rule.
 - `CHANGELOG.md` records what changed in each release. 3.0.0 replaced the TypeScript with the
   Rust binary.

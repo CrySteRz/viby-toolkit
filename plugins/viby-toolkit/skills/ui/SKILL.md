@@ -56,7 +56,10 @@ In order, because each step makes the next meaningful:
 2. **Is the thing you changed on screen?** Screenshot it. Not "the component tree contains it" —
    visible, in the viewport, with content.
 3. **Does the flow complete?** Drive the actual path a user takes: click, type, submit, land.
-   A form that renders and cannot submit is not working.
+   A form that renders and cannot submit is not working. Where something can cover the target
+   (a modal, a menu, a sticky bar, a cookie banner), click it **by x/y from the screenshot**: the
+   viby `browser` tool's x/y click takes the topmost element at that point, as a person's does,
+   while a click by selector calls the element's own `click()` and fires even under an overlay.
 4. **Only then** judge layout, spacing and polish.
 
 ## 3. Check the states nobody builds first

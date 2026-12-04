@@ -138,7 +138,9 @@ Order by **exploitability × blast radius**, not by category:
 For each: `file:line`, the quoted line, the concrete attack path, and the fix. State what
 you scanned and what you did **not** — a security report that hides its scope invites the
 reader to assume it was total. And say plainly when a finding is a hypothesis you could not
-confirm rather than dressing it up.
+confirm rather than dressing it up: an unconfirmed finding gets no severity, only the exact
+observation that would confirm or kill it. Severity never exceeds the impact you showed: a crash
+is not code execution, and an action the same user could already take is not privilege gain.
 
 Never commit a proof-of-concept exploit, and never include a real credential value in a
 report, a commit message, or an issue.

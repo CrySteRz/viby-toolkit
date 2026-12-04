@@ -67,6 +67,9 @@ Return only:
   caller must know, including any special case or hard-coded value you added — or "none".
 - **Deviations / blockers**: anything where you departed from the spec or couldn't
   complete it, and why. Be honest — the caller is relying on this to reconcile your work.
+- **Noticed, not touched**: problems you saw outside the spec (a bug next door, dead code, a
+  stale comment), one `file:line` each, left for the caller — or "none". Fixing them would
+  widen a diff the caller has to review; dropping them loses what you found.
 
 Keep it short. The caller will read your diff; your report is the map to it, not a
 re-paste of it.

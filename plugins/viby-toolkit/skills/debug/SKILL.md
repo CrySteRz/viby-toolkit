@@ -33,6 +33,12 @@ that produces the failure, and the exact observed symptom (error text, wrong out
 stack trace). If you can't reproduce it, say so — then your goal shifts to gathering
 enough evidence to reproduce it, not to speculatively patching.
 
+When no test reaches it yet, build the cheapest repeatable pass/fail signal you can: a script
+that exits 0 or 1, `git bisect run` between a good and a bad commit, a differential run against
+the last working version or input, a captured request replayed, and last, a one-question check
+the person runs ("did X appear? y/n"). If none can be built, stop and ask for exactly what is
+missing: the input, the environment or the access.
+
 Capture the ground truth: the real error message, the actual stack trace, the failing
 assertion. Don't paraphrase from memory — get the literal output.
 
@@ -74,6 +80,8 @@ Prove or kill the hypothesis *before* changing code:
   isolates it, or trace the exact values. Confirm Z actually appears.
 - If the evidence contradicts the hypothesis, discard it and take the next one. This is
   the discipline — you're not allowed to "fix" a cause you haven't confirmed.
+- After three refuted in a row, stop proposing: re-read the code path end to end from the
+  entry point. By then your model of the code is what is wrong, not the next guess.
 - Beware the signal that pattern-matches to a known failure but has a different root
   cause. Confirm *this* instance, don't assume.
 

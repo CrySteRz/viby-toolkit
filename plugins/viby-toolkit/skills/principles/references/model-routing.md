@@ -22,6 +22,14 @@ Sonnet 5.5, Opus 5.5, Fable 5.2):
 The main thread runs whatever model you've selected (it makes the final decisions); the
 table governs what each **subagent** is dispatched with, and where to escalate.
 
+**An opus dispatch names the row it meets**, in the prompt or the script ("opus: cross-cutting
+judgment"); with no row to name, it goes out on sonnet. The task that first sets a pattern takes
+the higher tier, and the tasks that copy it take the lower one, even when they look large. In one
+library's month of agent runs (624 runs), 33 of 204 opus builds met no listed criterion and wrote
+3.26M of opus's 14.3M output tokens, while sonnet handed back BLOCKED 3 times in 155 runs
+([gandolh/my-personal-skills, brief 40](https://github.com/gandolh/my-personal-skills/blob/main/corpus/briefs/done/40-an-opus-dispatch-names-its-reason-and-the-trivial-tier-goes.md),
+fetched 2026-12-04).
+
 **Security work stops at opus.** Fable 5.2's safeguards "will block most cybersecurity-related
 tasks", and a blocked query "will instead receive a response from Opus 4.8"
 ([Anthropic](https://www.anthropic.com/claude-fable-and-mythos-5-2), fetched 2026-11-26). That
@@ -58,6 +66,16 @@ Every subagent prompt must specify four things or it will drift/duplicate work:
 **objective**, **output format** (a schema), **tools/sources to use**, and **task
 boundaries** (its lane, and what NOT to do). Hand it lightweight references (paths,
 queries) and let it load data just-in-time; don't pre-stuff its context.
+
+**Size a dispatched build under about 100 tool calls.** Every call re-reads the whole context
+from the cache, so a run's cost grows faster than its length: in the same 624 runs, the 29% past
+100 calls carried 78% of the cache-read tokens (8.1 of 10.4 billion)
+([brief 42](https://github.com/gandolh/my-personal-skills/blob/main/corpus/briefs/done/42-a-builder-hands-back-before-its-run-gets-long-a-trial.md),
+fetched 2026-12-04). Split a longer task at its natural steps before dispatch, each part ending
+in a hand-off note: steps done, commits, files touched, the state of each check, what the next
+part needs. A browser walk goes last, in its own part. Do not split when the next part must
+re-read a large codebase before its first edit; in their trial that part spent 41 calls reading
+and saved nothing.
 
 Given that interface failures are the largest category above, two additions earned in practice:
 

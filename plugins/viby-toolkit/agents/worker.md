@@ -25,7 +25,8 @@ Return your answer:
   for. Bug fix: grep every caller first. Never cut validation, data-loss handling or security.
   Never branch on a test's inputs or hard-code its expected output to make it pass; if you added
   any special case, name it. If the task conflicts with a test or checker, stop and report what
-  conflicts and what you recommend instead of carrying on.
+  conflicts and what you recommend instead of carrying on. Problems you see outside the task go
+  in your answer under "Noticed, not touched", one `file:line` each, not into the diff.
 - Leave nothing behind: before you return, delete the build folders, copies and throwaway
   databases you created, check that no test process you started is still running, and say how
   much space you freed.

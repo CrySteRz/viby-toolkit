@@ -20,3 +20,6 @@ __pycache__/
 
 # agent worktrees
 /.claude/worktrees/
+
+# kept locally, never published
+/docs/provenance.md
